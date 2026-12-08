@@ -8,7 +8,7 @@
 
 # 🇮🇹 Proxmox Host Updater (Italiano)
 
-## 🚀 Proxmox Host Updater (v2.0.1)
+## 🚀 Proxmox Host Updater (v2.0.2)
 
 [![Bash Script](https://img.shields.io/badge/language-Bash-4EAA25.svg)](https://www.gnu.org/software/bash/)
 [![Proxmox](https://img.shields.io/badge/Platform-Proxmox-E57020.svg)](https://www.proxmox.com)
@@ -63,7 +63,13 @@ La modalità `bg` richiede che lo script sia salvato come file (come sopra), per
 
 ## 🧠 Controllo del kernel
 
-Lo script individua la serie del kernel in uso (es. `6.8` da `6.8.12-11-pve`) e confronta solo i kernel di quella serie installati in `/boot`. Considera anche quale kernel partirà al prossimo riavvio: quello fissato con il pin oppure, senza pin, il più recente installato.
+Lo script individua la serie del kernel in uso (es. `6.8` da `6.8.12-11-pve`) e confronta solo i kernel di quella serie installati in `/boot`. Considera anche quale kernel partirà davvero al prossimo riavvio:
+
+1. il kernel fissato con `proxmox-boot-tool kernel pin`, se presente;
+2. con GRUB e `GRUB_DEFAULT=0`, il kernel della **prima voce del menu**, comprese le voci personalizzate (es. una voce `Kernel 6.8 + VFIO Passthrough` in `/etc/grub.d/`);
+3. con systemd-boot, il kernel più recente installato.
+
+Se non è possibile determinarlo (es. `GRUB_DEFAULT=saved`), lo script non dà avvisi sul prossimo avvio.
 
 Esempio con installati `6.8.12-11`, `6.8.12-13` e `7.0.2`:
 
@@ -72,7 +78,8 @@ Esempio con installati `6.8.12-11`, `6.8.12-13` e `7.0.2`:
 | 6.8.12-11 | 6.8.12-13 | 🔁 Riavvio richiesto: 6.8.12-11 → 6.8.12-13 |
 | 6.8.12-11 | 6.8.12-11 | ⚠️ Disponibile 6.8.12-13 ma il pin punta al vecchio: aggiorna il pin prima di riavviare |
 | 6.8.12-13 | 6.8.12-13 | ✅ Kernel allineato |
-| 6.8.12-13 | nessuno | ✅ Allineato, ma ⚠️ al prossimo riavvio partirebbe il 7.0.2 |
+| 6.8.12-13 | nessuno, prima voce GRUB = 6.8.12-13 | ✅ Kernel allineato |
+| 6.8.12-13 | nessuno, prima voce GRUB = 7.0.2 | ✅ Allineato, ma ⚠️ al prossimo riavvio partirebbe il 7.0.2 |
 
 Per controllare sempre una serie precisa invece di quella in uso, imposta `KERNEL_SERIES="6.8"`.
 
@@ -147,13 +154,13 @@ Il log viene già scritto in `/root/pve_update.log`, non serve redirezionare l'o
 
 - **Riavvio:** lo script segnala quando serve un riavvio ma **non riavvia mai l'host** automaticamente. Pianifica tu il riavvio, quando container e VM possono fermarsi.
 - **Configurazioni:** con `--force-confold` vengono mantenute le tue configurazioni modificate; le nuove versioni proposte dai pacchetti vengono salvate come file `.dpkg-dist`.
-- **Kernel fissato:** se usi il pin, aggiornalo (`proxmox-boot-tool kernel pin <versione>`) prima di riavviare, altrimenti ripartirà il kernel vecchio.
+- **Kernel fissato:** se usi il pin, aggiornalo (`proxmox-boot-tool kernel pin <versione>`) prima di riavviare, altrimenti ripartirà il kernel vecchio. Se invece scegli il kernel con una voce GRUB personalizzata (es. con parametri VFIO), **non usare il pin**: potrebbe far partire la voce standard senza i tuoi parametri.
 
 ---
 
 # 🇬🇧 Proxmox Host Updater (English)
 
-## 🚀 Proxmox Host Updater (v2.0.1)
+## 🚀 Proxmox Host Updater (v2.0.2)
 
 [![Bash Script](https://img.shields.io/badge/language-Bash-4EAA25.svg)](https://www.gnu.org/software/bash/)
 [![Proxmox](https://img.shields.io/badge/Platform-Proxmox-E57020.svg)](https://www.proxmox.com)
@@ -208,7 +215,13 @@ chmod +x /root/update-proxmox.sh
 
 ## 🧠 Kernel check
 
-The script detects the series of the running kernel (e.g., `6.8` from `6.8.12-11-pve`) and compares only the kernels of that series installed in `/boot`. It also considers which kernel will boot next: the pinned one or, without a pin, the newest installed.
+The script detects the series of the running kernel (e.g., `6.8` from `6.8.12-11-pve`) and compares only the kernels of that series installed in `/boot`. It also considers which kernel will actually boot next:
+
+1. the kernel pinned with `proxmox-boot-tool kernel pin`, if any;
+2. with GRUB and `GRUB_DEFAULT=0`, the kernel of the **first menu entry**, including custom entries (e.g., a `Kernel 6.8 + VFIO Passthrough` entry in `/etc/grub.d/`);
+3. with systemd-boot, the newest installed kernel.
+
+If it can't be determined (e.g., `GRUB_DEFAULT=saved`), the script gives no next-boot warnings.
 
 Example with `6.8.12-11`, `6.8.12-13` and `7.0.2` installed:
 
@@ -217,7 +230,8 @@ Example with `6.8.12-11`, `6.8.12-13` and `7.0.2` installed:
 | 6.8.12-11 | 6.8.12-13 | 🔁 Reboot required: 6.8.12-11 → 6.8.12-13 |
 | 6.8.12-11 | 6.8.12-11 | ⚠️ 6.8.12-13 available but the pin points to the old one: update the pin before rebooting |
 | 6.8.12-13 | 6.8.12-13 | ✅ Kernel up to date |
-| 6.8.12-13 | none | ✅ Up to date, but ⚠️ the next reboot would start 7.0.2 |
+| 6.8.12-13 | none, first GRUB entry = 6.8.12-13 | ✅ Kernel up to date |
+| 6.8.12-13 | none, first GRUB entry = 7.0.2 | ✅ Up to date, but ⚠️ the next reboot would start 7.0.2 |
 
 To always check a specific series instead of the running one, set `KERNEL_SERIES="6.8"`.
 
@@ -280,7 +294,7 @@ The log is already written to `/root/pve_update.log`, no redirection needed. Ope
 
 - **Reboot:** the script reports when a reboot is needed but **never reboots the host** automatically. Plan the reboot yourself, when containers and VMs can be stopped.
 - **Configurations:** with `--force-confold` your modified configurations are kept; the new versions shipped by packages are saved as `.dpkg-dist` files.
-- **Pinned kernel:** if you use a pin, update it (`proxmox-boot-tool kernel pin <version>`) before rebooting, otherwise the old kernel will boot again.
+- **Pinned kernel:** if you use a pin, update it (`proxmox-boot-tool kernel pin <version>`) before rebooting, otherwise the old kernel will boot again. If you select the kernel with a custom GRUB entry (e.g., with VFIO parameters), **don't use the pin**: it could boot the standard entry without your parameters.
 
 ---
 

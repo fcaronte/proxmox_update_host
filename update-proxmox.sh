@@ -2,7 +2,7 @@
 
 # ======================================================================
 # SCRIPT: update-proxmox.sh
-# VERSIONE: 2.0.0 (aggiornamento host Proxmox: controllo errori, non
+# VERSIONE: 2.0.1 (aggiornamento host Proxmox: controllo errori, non
 #                  interattivo, background, controllo spazio, kernel per
 #                  serie con supporto al pin, notifiche Home Assistant)
 # ======================================================================
@@ -21,7 +21,7 @@ HA_PERSISTENT=true                   # report completo nelle notifiche persisten
 HA_CLICK_URL=""                      # opzionale: pagina HA aperta toccando la notifica
 # -------------------
 
-SCRIPT_VERSION="2.0.0"
+SCRIPT_VERSION="2.0.1"
 SCRIPT_PATH="$(readlink -f "$0")"
 HOST_NAME=$(hostname -s)
 HOST_IP=$(hostname -I | awk '{print $1}')
@@ -337,8 +337,15 @@ PVE_BEFORE=$(pveversion 2>/dev/null | awk -F/ '{print $2}')
 echo ""
 echo "=== 1. apt-get update ==="
 if ! esegui apt-get "${APT_OPTS[@]}" update; then
-    add "❌ apt-get update fallito: $(motivo_apt)"
-    fine 1
+    # Errori dovuti solo al repository enterprise senza abbonamento (401): avviso e proseguo
+    ERR_LINES=$(echo "$APT_OUT" | grep -E '^(E|Err):')
+    OTHER_ERR=$(echo "$ERR_LINES" | grep -vi 'enterprise.proxmox.com' | grep -v 'Some index files failed to download')
+    if [ -z "$OTHER_ERR" ] && echo "$ERR_LINES" | grep -qi 'enterprise.proxmox.com'; then
+        add "⚠️ Repository enterprise attivo senza abbonamento: ignorato. Disattivalo in Nodo > Aggiornamenti > Repository"
+    else
+        add "❌ apt-get update fallito: $(motivo_apt)"
+        fine 1
+    fi
 fi
 N_REPO_WARN=$(echo "$APT_OUT" | grep -c '^W:')
 [ "$N_REPO_WARN" -gt 0 ] && echo "($N_REPO_WARN avvisi dai repository, vedi sopra)"

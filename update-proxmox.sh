@@ -2,7 +2,7 @@
 
 # ======================================================================
 # SCRIPT: update-proxmox.sh
-# VERSIONE: 2.0.1 (aggiornamento host Proxmox: controllo errori, non
+# VERSIONE: 2.0.2 (aggiornamento host Proxmox: controllo errori, non
 #                  interattivo, background, controllo spazio, kernel per
 #                  serie con supporto al pin, notifiche Home Assistant)
 # ======================================================================
@@ -21,7 +21,7 @@ HA_PERSISTENT=true                   # report completo nelle notifiche persisten
 HA_CLICK_URL=""                      # opzionale: pagina HA aperta toccando la notifica
 # -------------------
 
-SCRIPT_VERSION="2.0.1"
+SCRIPT_VERSION="2.0.2"
 SCRIPT_PATH="$(readlink -f "$0")"
 HOST_NAME=$(hostname -s)
 HOST_IP=$(hostname -I | awk '{print $1}')
@@ -191,7 +191,28 @@ piu_recente() {
     [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]
 }
 
-# Kernel: confronta solo con la serie in uso (es. 6.8.x) e tiene conto del kernel fissato (pin)
+# Kernel che partirà al prossimo riavvio. Stampa la versione oppure niente se non determinabile.
+#  1) pin ufficiale di proxmox-boot-tool
+#  2) GRUB con GRUB_DEFAULT=0: il kernel della PRIMA voce del menu (anche voci personalizzate)
+#  3) systemd-boot gestito da proxmox-boot-tool: il kernel più recente
+kernel_prossimo_avvio() {
+    local PINNED="$1" NEWEST="$2" CFG=/boot/grub/grub.cfg DEF V
+    if [ -n "$PINNED" ]; then echo "$PINNED"; return; fi
+
+    if [ -f "$CFG" ] && ! proxmox-boot-tool status 2>/dev/null | grep -q "configured with: uefi"; then
+        DEF=$(grep -E '^GRUB_DEFAULT=' /etc/default/grub 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d "\"'")
+        [ "${DEF:-0}" = "0" ] || return
+        grub-editenv list 2>/dev/null | grep -qE '^(saved_entry|next_entry)=.' && return
+        V=$(awk '/^(menuentry|submenu) /{n++} n==1 && /^[[:space:]]*linux[[:space:]]/ {
+                 if (match($0, /vmlinuz-[^ ]+/)) { print substr($0, RSTART+8, RLENGTH-8); exit } }' "$CFG")
+        echo "$V"
+        return
+    fi
+
+    proxmox-boot-tool status 2>/dev/null | grep -q "configured with: uefi" && echo "$NEWEST"
+}
+
+# Kernel: confronta solo con la serie in uso (es. 6.8.x) e controlla quale kernel partirà al riavvio
 controlla_kernel() {
     local RUNNING SERIES ALL LATEST NEWEST_ANY PINNED BOOT_NEXT
     RUNNING=$(uname -r)
@@ -212,40 +233,34 @@ controlla_kernel() {
     if command -v proxmox-boot-tool &>/dev/null; then
         PINNED=$(proxmox-boot-tool kernel list 2>/dev/null | awk '/^Pinned kernel:/ {getline; print $1}')
     fi
+    BOOT_NEXT=$(kernel_prossimo_avvio "$PINNED" "$NEWEST_ANY")
 
     echo "Ultimo della serie $SERIES: ${LATEST:-nessuno}"
     [ -n "$PINNED" ] && echo "Kernel fissato (pin): $PINNED"
+    echo "Al prossimo riavvio: ${BOOT_NEXT:-non determinabile}"
 
     if [ -z "$LATEST" ]; then
         add "⚠️ Nessun kernel della serie $SERIES installato"
         return
     fi
 
-    # Kernel che partirà al prossimo riavvio
-    if [ -n "$PINNED" ]; then BOOT_NEXT="$PINNED"; else BOOT_NEXT="$NEWEST_ANY"; fi
-
     if piu_recente "$LATEST" "$RUNNING"; then
-        if [ "$BOOT_NEXT" = "$LATEST" ]; then
+        if [ -z "$BOOT_NEXT" ] || [ "$BOOT_NEXT" = "$LATEST" ]; then
             REBOOT_NEEDED=true
             add "🔁 Riavvio richiesto: kernel $RUNNING → $LATEST"
         elif [ -n "$PINNED" ]; then
             add "⚠️ Disponibile il kernel $LATEST, ma il pin punta a $PINNED: aggiorna il pin prima di riavviare (proxmox-boot-tool kernel pin $LATEST)"
         else
-            add "⚠️ Disponibile il kernel $LATEST, ma senza pin al riavvio partirebbe $BOOT_NEXT (proxmox-boot-tool kernel pin $LATEST)"
+            add "⚠️ Disponibile il kernel $LATEST, ma al riavvio partirebbe $BOOT_NEXT: controlla il menu di avvio"
         fi
     else
         add "✅ Kernel allineato: $RUNNING (ultimo della serie $SERIES)"
-        # Riavviando partirebbe un kernel diverso da quello in uso?
-        if [ "$BOOT_NEXT" != "$RUNNING" ] && [ "$(echo "$BOOT_NEXT" | cut -d. -f1,2)" != "$SERIES" ]; then
-            if [ -n "$PINNED" ]; then
-                add "⚠️ Il pin punta a $PINNED (serie diversa da $SERIES): al prossimo riavvio cambierà serie"
-            else
-                add "⚠️ Nessun pin: al prossimo riavvio partirebbe $BOOT_NEXT invece della serie $SERIES"
-            fi
+        # Riavviando partirebbe un kernel di un'altra serie?
+        if [ -n "$BOOT_NEXT" ] && [ "$BOOT_NEXT" != "$RUNNING" ] && [ "$(echo "$BOOT_NEXT" | cut -d. -f1,2)" != "$SERIES" ]; then
+            add "⚠️ Al prossimo riavvio partirebbe $BOOT_NEXT invece della serie $SERIES: controlla pin o menu di avvio"
         fi
     fi
 
-    # Serie più nuove installate ma non in uso: solo informativo
     if [ "$(echo "$NEWEST_ANY" | cut -d. -f1,2)" != "$SERIES" ] && piu_recente "$NEWEST_ANY" "$LATEST"; then
         echo "Installato anche $NEWEST_ANY (serie diversa, ignorato nel controllo)."
     fi
